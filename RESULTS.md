@@ -1,11 +1,10 @@
 # Results: does hybrid search plus reranking pay for itself?
 
 Run: 31 October and 1 November 2026, on a Windows laptop CPU (Intel, 24 threads, PyTorch 2.15 CPU,
-sentence-transformers 6.2). Every per-query score and top-10 list is in `results/results.json`;
-the tables come from `results/REPORT.md`. Intervals are 95% bootstrap intervals over queries, and
+sentence-transformers 6.2). Every per-query score and top-10 list is in `results/results.json`, and the tables come from `results/REPORT.md`. Intervals are 95% bootstrap intervals over queries, and
 "significant" means the interval of a paired difference excludes zero.
 
-## The short version
+## Main results
 
 - **Production's BM25 tokenizer is its weak point.** ai-document-analyst splits text on
   whitespace (`text.lower().split()`), so `HTTPException,` and `HTTPException` are different
@@ -15,10 +14,10 @@ the tables come from `results/REPORT.md`. Intervals are 95% bootstrap intervals 
 - **With production's tokenizer, hybrid adds nothing over dense retrieval.** Hybrid vs dense, recall@5: +1.7 points
   on FastAPI and −1.7 on SciFact, neither significant, and −3.0 on FiQA (significant). A weak
   keyword list mostly dilutes the dense list in the fusion.
-- **The reranker reorders more than it finds**, and it is the expensive part. It raises nDCG@10
+- **The reranker reorders more than it finds**, and it is the slowest part. It raises nDCG@10
   on every dataset (+12 points on FastAPI, significant) while recall@10 moves by about 2 points.
   It takes 95% or more of query time on CPU, growing in proportion to the number of candidates.
-- **Chunks of 512 tokens don't fit the embedder.** MiniLM reads 256 tokens; 90% of the 512-token
+- **Chunks of 512 tokens don't fit the embedder.** MiniLM reads 256 tokens, and 90% of the 512-token
   chunks are longer, so the dense side never sees their second half. 256-token chunks scored best
   with the reranker (92% recall@5 vs 85–87% at 512), but on 60 questions that difference is
   within noise.
@@ -35,14 +34,14 @@ the tables come from `results/REPORT.md`. Intervals are 95% bootstrap intervals 
 
 | | Hypothesis | Result |
 |---|---|---|
-| H1 | Hybrid beats both single retrievers on recall@10 | **Not supported against dense.** It always beats production BM25 by a wide margin; against dense it is ahead on FastAPI (+3.3) and SciFact (+2.4) and behind on FiQA (−1.4), none significant. With the word tokenizer (added after the run): +6.7, +5.6 (significant) and +0.6. |
+| H1 | Hybrid beats both single retrievers on recall@10 | **Not supported against dense.** It always beats production BM25 by a wide margin. Against dense it is ahead on FastAPI (+3.3) and SciFact (+2.4) and behind on FiQA (−1.4), none significant. With the word tokenizer (added after the run): +6.7, +5.6 (significant) and +0.6. |
 | H2 | The cross-encoder raises nDCG@10 more than recall@10 | **True** on all three: +12.4 vs +1.7 points (FastAPI), +4.6 vs +2.2 (SciFact), +3.9 vs +2.0 (FiQA). |
-| H3 | BM25's advantage over dense is largest on exact-term queries | **False with production's tokenizer**, which never beats dense. **True with the word tokenizer on FastAPI**: BM25 leads dense by 13 points on exact-term questions (30/30 vs 26/30) and trails by 10 on paraphrased ones. The bootstrap interval excludes zero, but only 4 exact-term questions differ (all 4 in BM25's favor; exact McNemar p = 0.125), so this is suggestive, not established. Not on the BEIR sets, where the exact-term split comes from a rule. |
+| H3 | BM25's advantage over dense is largest on exact-term queries | **False with production's tokenizer**, which never beats dense. **True with the word tokenizer on FastAPI**: BM25 leads dense by 13 points on exact-term questions (30/30 vs 26/30) and trails by 10 on paraphrased ones. The bootstrap interval excludes zero, but only 4 exact-term questions differ (all 4 in BM25's favor, exact McNemar p = 0.125), so this is only a hint. Not on the BEIR sets, where the exact-term split comes from a rule. |
 | H4 | The reranker adds the most latency, roughly linear in candidates | **True in shape.** SciFact, one session: 352 ms for 10 candidates, 780 ms for 20, 1,578 ms for 50, 2,982 ms for 100. Absolute times varied by more than 2× between sessions, so only the within-session shape is reliable. |
 
 ## Main comparison, production settings
 
-Depth 20 per retriever, fused to 20, reranked; recall@5 is what production returns.
+Depth 20 per retriever, fused to 20, reranked. Recall@5 is what production returns.
 
 | System | FastAPI (60) recall@5 | nDCG@10 | SciFact (300) recall@5 | nDCG@10 | FiQA (648) recall@5 | nDCG@10 |
 |---|---|---|---|---|---|---|
@@ -54,12 +53,11 @@ Depth 20 per retriever, fused to 20, reranked; recall@5 is what production retur
 | **hybrid + rerank (production)** | 0.867 | 0.776 | 0.740 | 0.699 | 0.375 | 0.377 |
 | hybrid-words + rerank (extra run) | **0.900** | **0.782** | 0.744 | 0.700 | **0.384** | 0.378 |
 
-FiQA is hard for every system here (financial forum answers, many relevant documents per question);
-the ordering between systems is what matters, not the level.
+FiQA is hard for every system here (financial forum answers, many relevant documents per question), so compare the systems with each other.
 
-## Where each piece earns its place
+## What each piece adds
 
-**BM25, once tokenized properly, is the exact-term specialist.** FastAPI questions, recall@5:
+**With the word tokenizer, BM25 is the best at exact terms.** FastAPI questions, recall@5:
 
 | Questions | bm25 (prod) | bm25-words | dense | hybrid + rerank (prod) | hybrid-words + rerank |
 |---|---|---|---|---|---|
@@ -70,7 +68,7 @@ the ordering between systems is what matters, not the level.
 0.017 recall@5 on FastAPI and 0.012 nDCG@10 on SciFact (neither significant) at about half the time.
 Going to 50 or 100 candidates added nothing meaningful on either dataset.
 
-**Chunk size** (FastAPI, recall@5; overlap scaled from production's 50 at 512):
+**Chunk size** (FastAPI, recall@5, overlap scaled from production's 50 at 512):
 
 | Tokens per chunk | chunks | longer than the embedder's 256 | dense | dense + rerank | hybrid + rerank | bm25-words |
 |---|---|---|---|---|---|---|
@@ -79,9 +77,8 @@ Going to 50 or 100 candidates added nothing meaningful on either dataset.
 | 512 (production) | 358 | 90% | 0.767 | 0.850 | 0.867 | 0.783 |
 | 1,024 | 204 | 92% | 0.717 | 0.717 | 0.767 | **0.833** |
 
-The two retrievers pull in opposite directions: keyword search likes longer chunks (more words to
-match), dense retrieval and the reranker like chunks that fit their input. None of the differences
-against 512 is significant on 60 questions, so this is a direction to test, not a result.
+Keyword search likes longer chunks (more words to match), and dense retrieval and the reranker like chunks that fit their input. None of the differences
+against 512 is significant on 60 questions, so it needs a test with more questions.
 
 ## Latency and cost (CPU, one query at a time)
 
@@ -106,7 +103,7 @@ and updating it on upload removes that cost.
 1. **Tokenize BM25 on word characters**: a one-line change, the largest gain measured here.
 2. **Rerank 10 candidates instead of 20**: about half the latency for the same quality on these sets.
 3. **Build the BM25 index once** and update it on upload, instead of on every query.
-4. **Try 256-token chunks**, which match MiniLM's input; measure on your own documents first.
+4. **Try 256-token chunks**, which match MiniLM's input. Measure on your own documents first.
 5. If latency matters more than the last points of nDCG, keep **dense + reranker** and drop the
    fusion: it was within 2 points of the full pipeline everywhere.
 
@@ -115,8 +112,7 @@ and updating it on upload removes that cost.
 - 60 hand-written questions over one documentation site: wide intervals, and a corpus with many
   identifiers, which favors keyword search. The BEIR sets cover other kinds of text.
 - One embedder and one reranker, both small. Larger models may shift every number here.
-- The exact-term split on BEIR comes from a fixed rule, not from labels.
-- The `hybrid-words` runs were added after seeing the first results. They test an obvious fix, but
-  they were not part of the plan written before the run.
-- The questions were written by the author of the pipeline; each answer passage is checked against
+- The exact-term split on BEIR comes from a fixed rule.
+- The `hybrid-words` runs were added after seeing the first results. They were not part of the plan written before the run.
+- The questions were written by the author of the pipeline. Each answer passage is checked against
   the corpus by `scripts/fastapi_questions.py`.

@@ -13,21 +13,21 @@
   With the word tokenizer, fusion beat dense on recall@10 (significantly on SciFact), but at
   recall@5 it never significantly beat the better single retriever.
 - The cross-encoder improved ranking (nDCG@10 +4 to +12 points) far more than recall, and took over
-  95% of query time on CPU; reranking 10 candidates instead of 20 halved that at the same quality.
+  95% of query time on CPU. Reranking 10 candidates instead of 20 halved that at the same quality.
 - With the tokenizer fixed, hybrid + reranker reached 90% recall@5 on FastAPI (production: 87%),
   a lead that 60 questions can't confirm.
 
 [ai-document-analyst](https://github.com/jpgg2105/ai-document-analyst) retrieves with three pieces:
 BM25 keyword search, dense vectors (`all-MiniLM-L6-v2`), and a cross-encoder reranker
 (`ms-marco-MiniLM-L-6-v2`), with the BM25 and dense lists merged by Reciprocal Rank Fusion (k = 60).
-Its README says each piece helps. This project measures how much each one actually adds, and what
+Its README says each piece helps. This project measures how much each one adds, and what
 it costs in latency.
 
 ## Questions
 
 1. How much does each stage add to retrieval quality: BM25 alone, dense alone, hybrid (RRF), and
    hybrid + cross-encoder?
-2. Where does BM25 earn its place? Expectation: on queries with exact terms (codes, error strings,
+2. Where does BM25 help? Expectation: on queries with exact terms (codes, error strings,
    names), less so on paraphrased questions.
 3. What does the reranker cost? Added latency per query on a laptop CPU, against the quality it adds.
 4. How sensitive is all of it to chunk size?
@@ -70,7 +70,7 @@ retriever, fused to 20, reranked.
 - recall@5 (production returns 5 chunks), recall@10, nDCG@10, MRR@10, with 95% bootstrap intervals
 - paired differences between systems on the same queries
 - latency per query: p50 and p95 for each stage, on CPU, one query at a time
-- index build time; the share of chunks longer than the embedder's 256-token input limit
+- index build time and the share of chunks longer than the embedder's 256-token input limit
 
 **Additional runs**
 - chunk size 128 / 256 / 512 / 1024 tokens on the FastAPI set
@@ -107,11 +107,6 @@ python -m ablation.cli run                                # the real thing
 
 Results go to `results/results.json` (every per-query score and top-10 list, so any number can be
 recomputed) and `results/REPORT.md` (the tables).
-
-## What makes the result interesting either way
-
-"The reranker added 300 ms for +2 points of recall" is as useful to a team as "BM25 rescued a
-third of the exact-term queries". The point is the measured trade-off, not a win.
 
 ## References
 
